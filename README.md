@@ -6,6 +6,59 @@ For this project, I focused on the cloud infrastructure rather than frontend dev
 
 I wanted to understand what goes into deploying an application beyond simply getting it to run. This meant working with networking, compute, storage, permissions, load balancing and instance recovery.
 
+## Architecture
+
+The diagram below shows the infrastructure provisioned with Terraform and how requests reach the application.
+
+```mermaid
+flowchart TB
+    USER["User's browser"] -->|"HTTP :80"| ALB["Internet-facing Application Load Balancer"]
+    ALB --> LISTENER["HTTP listener :80"]
+    LISTENER --> TG["Target group<br/>HTTP :80<br/>Health check: /"]
+
+    subgraph AWS["AWS — us-east-1"]
+      subgraph VPC["Avora VPC"]
+        IGW["Internet Gateway"]
+        subgraph AZ1["Availability Zone 1"]
+          PUB1["Public subnet 1"]
+          EC2A["EC2 instance<br/>Amazon Linux 2023<br/>Nginx"]
+        end
+        subgraph AZ2["Availability Zone 2"]
+          PUB2["Public subnet 2"]
+          EC2B["EC2 instance<br/>Amazon Linux 2023<br/>Nginx"]
+        end
+        ASG["Auto Scaling Group<br/>Min: 2 · Desired: 2 · Max: 3"]
+        TG --> EC2A
+        TG --> EC2B
+        ASG -. "maintains capacity" .-> EC2A
+        ASG -. "maintains capacity" .-> EC2B
+        IGW --- ALB
+        IGW --- PUB1
+        IGW --- PUB2
+      end
+      S3["Private Amazon S3 bucket<br/>index.html · styles.css · app.js"]
+      EC2A -->|"Downloads app files<br/>using instance IAM role"| S3
+      EC2B -->|"Downloads app files<br/>using instance IAM role"| S3
+      SSM["AWS Systems Manager<br/>Session Manager"]
+      SSM -. "instance management<br/>without SSH" .-> EC2A
+      SSM -. "instance management<br/>without SSH" .-> EC2B
+    end
+
+    TF["Terraform"] -. "provisions and manages<br/>the AWS infrastructure" .-> AWS
+```
+
+### Request and deployment flow
+
+1. A user sends an HTTP request to the internet-facing Application Load Balancer.
+2. The ALB listener forwards the request to its target group.
+3. The target group routes traffic to healthy EC2 instances running Nginx.
+4. The Auto Scaling Group maintains a desired capacity of two instances across the two Availability Zones, with a maximum of three.
+5. During instance initialisation, the EC2 launch template installs Nginx and downloads the HTML, CSS and JavaScript files from the private S3 bucket using the instance's IAM role.
+6. AWS Systems Manager Session Manager provides instance access without opening SSH port 22.
+7. Terraform defines and provisions the infrastructure.
+
+The ALB security group accepts HTTP traffic from the internet. The application-instance security group accepts HTTP from the ALB security group. The instances do not have an SSH ingress rule.
+
 ## What I Worked On
 
 I started by setting up a VPC with two public subnets in different Availability Zones. I then configured the internet gateway, route table and security group needed for connectivity.
@@ -132,7 +185,7 @@ Some areas I would like to explore next include CI/CD, monitoring, automated tes
 
 ## Links
 
-**Live application:** http://avora-alb-461228676.us-east-1.elb.amazonaws.com
+**Deployment status:** The AWS infrastructure was destroyed after testing to avoid ongoing charges, so the previous load balancer endpoint is no longer active.
 
 **GitHub repository:** https://github.com/dansowaaaa/avora_healthcare
 
